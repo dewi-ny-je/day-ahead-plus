@@ -92,7 +92,7 @@ def test_nordpool_fetches_each_local_day_and_saves_it(monkeypatch):
 
     def fake_fetch(resolution, date):
         fetched.append((date.date(), date.utcoffset()))
-        if date.day == 25:
+        if date.day == 27:
             raise RuntimeError("Nordpool down")
         return da_prices.pd.DataFrame(
             [[str(int(date.timestamp())), "da", 0.1]], columns=["time", "code", "value"]
@@ -104,5 +104,30 @@ def test_nordpool_fetches_each_local_day_and_saves_it(monkeypatch):
     assert days == [datetime.date(2026, 10, d) for d in (24, 25, 26, 27)]
     # each fetch starts at local midnight, before and after the clock change
     assert [o.total_seconds() / 3600 for _, o in fetched] == [2, 2, 1, 1]
-    # every successful day is saved on its own, the failing day is skipped
+    # every day is saved on its own, up to the first missing day
     assert len(db.saved) == 3
+
+
+def test_nordpool_stops_at_the_first_missing_day(monkeypatch):
+    monkeypatch.setattr(
+        da_prices.datetime,
+        "datetime",
+        _fixed_now(datetime.datetime(2026, 11, 28, 13, 0, 0)),
+    )
+    db = _SavingDb()
+    prices = da_prices.DaPrices(SimpleNamespace(interval="1hour"), db)
+    fetched = []
+
+    def fake_fetch(resolution, date):
+        fetched.append(date.date())
+        if date.day == 26:
+            raise RuntimeError("Nordpool down")
+        return da_prices.pd.DataFrame(
+            [[str(int(date.timestamp())), "da", 0.1]], columns=["time", "code", "value"]
+        )
+
+    monkeypatch.setattr(prices, "_get_prices_nordpool", fake_fetch)
+    prices.get_prices("nordpool", datetime.datetime(2026, 11, 25))
+    # no later day is saved after a gap, so the next run fetches 26-11 again
+    assert fetched == [datetime.date(2026, 11, 25), datetime.date(2026, 11, 26)]
+    assert len(db.saved) == 1
