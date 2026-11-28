@@ -52,10 +52,9 @@ class DaPrices:
         else:
             start = _start
         # end
-        if _end is None and _start is not None:
-            # alleen een startdatum: die dag ophalen, niet alles tot vandaag
-            end = start + datetime.timedelta(days=1)
-        elif _end is None:
+        if _end is None:
+            # zonder einddatum: alles vanaf start tot en met vandaag, of tot en
+            # met morgen na 12:00
             end = pd.Timestamp(
                 year=now.year, month=now.month, day=now.day, tz="CET"
             )
@@ -84,6 +83,11 @@ class DaPrices:
                 return
 
         logging.debug(f"Day ahead tarieven ophalen voor {start} tot {end}")
+        days = math.ceil((end - start).total_seconds() / 86400)
+        if days > 2:
+            logging.info(
+                f"Day ahead prijzen ophalen voor {days} dagen: {start} tot {end}"
+            )
 
         # For providers that only return data for one date, we need to check
         # what dates are already present and fetch only missing ones
