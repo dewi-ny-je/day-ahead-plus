@@ -101,12 +101,17 @@ class DaPrices:
             while current_date < end:
                 try:
                     daily_df = self._get_prices_nordpool(resolution, current_date)
-                    if daily_df is not None and len(daily_df) > 0:
-                        self.db_da.savedata(daily_df)
                 except Exception as ex:
                     logging.error(
                         f"Error fetching data for {current_date.date()}: {ex}"
                     )
+                    daily_df = None
+                if daily_df is None or len(daily_df) == 0:
+                    # stoppen bij de eerste ontbrekende dag: de volgende run
+                    # begint na de laatst opgeslagen prijs en haalt die dag
+                    # dan opnieuw op
+                    break
+                self.db_da.savedata(daily_df)
 
                 # volgende kalenderdag om 00:00 lokale tijd, ook over een
                 # zomer- of wintertijdwissel heen
