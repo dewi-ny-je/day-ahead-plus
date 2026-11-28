@@ -60,6 +60,7 @@ In addition, it provides the extras listed below.
 | Task exit codes | A failed optimisation or price prediction exits with code 1, `day_ahead.py` stops at the first failed task, and `/api/run/` answers 500 when the task fails. |
 | Cancelled tasks | A task cancelled in the web UI stays reported as "cancelled" instead of "error" (upstream PR 836, not merged there yet). |
 | Concurrent report requests | Database tables are reflected thread safely, so parallel `/api/report` calls no longer fail on a half-reflected table (upstream PR 833, not merged there yet). |
+| 15-minute prognose times | In 15-minute mode every quarter of the weather prognosis gets its unix time in seconds; with pandas 3 the time was 1000 times too small, so the solar calculation from irradiation used a wrong sun position. |
 | Smaller fixes | Empty-state page of the v2 chart view, `/v2/view-file` shows the log instead of an empty page, `.DS_Store` ignored. |
 
 ---
