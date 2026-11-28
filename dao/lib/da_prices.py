@@ -51,23 +51,26 @@ class DaPrices:
             start = pd.Timestamp(year=now.year, month=now.month, day=now.day, tz="CET")
         else:
             start = _start
+        tz = pytz.timezone("CET")
+
+        def local_midnight(day: datetime.date) -> datetime.datetime:
+            return tz.localize(datetime.datetime.combine(day, datetime.time()))
+
+        if start.tzinfo is None:
+            start = tz.normalize(tz.localize(start))
+
         # end
         if _end is None:
             # zonder einddatum: alles vanaf start tot en met vandaag, of tot en
-            # met morgen na 12:00
-            end = pd.Timestamp(
-                year=now.year, month=now.month, day=now.day, tz="CET"
-            )
-            if now.hour < 12:
-                end = end + datetime.timedelta(days=1)
-            else:
-                end = end + datetime.timedelta(days=2)
+            # met morgen na 12:00; een opgegeven startdag wordt altijd opgehaald
+            days_ahead = 1 if now.hour < 12 else 2
+            end = local_midnight(now.date() + datetime.timedelta(days=days_ahead))
+            if _start is not None:
+                end = max(
+                    end, local_midnight(start.date() + datetime.timedelta(days=1))
+                )
         else:
             end = _end
-
-        tz = pytz.timezone("CET")
-        if start.tzinfo is None:
-            start = tz.normalize(tz.localize(start))
 
         if end.tzinfo is None:
             end = tz.normalize(tz.localize(end))
@@ -92,35 +95,24 @@ class DaPrices:
         # For providers that only return data for one date, we need to check
         # what dates are already present and fetch only missing ones
         if source.lower() == "nordpool":
-            df_db = None
-
-            # Process each day in the range separately
+            # Process each day in the range separately, and save each day at
+            # once so a run that is stopped keeps the days fetched so far
             current_date = start
             while current_date < end:
-                # Create a date range for one day (end of current day)
-                current_end = current_date + datetime.timedelta(days=1)
-
                 try:
-                    # Fetch data for this specific day
-                    if source.lower() == "nordpool":
-                        daily_df = self._get_prices_nordpool(resolution, current_date)
-
+                    daily_df = self._get_prices_nordpool(resolution, current_date)
                     if daily_df is not None and len(daily_df) > 0:
-                        if df_db is None:
-                            df_db = daily_df
-                        else:
-                            df_db = pd.concat([df_db, daily_df], ignore_index=True)
-
+                        self.db_da.savedata(daily_df)
                 except Exception as ex:
                     logging.error(
                         f"Error fetching data for {current_date.date()}: {ex}"
                     )
 
-                current_date = current_end
-
-            # Save all the fetched data at once
-            if df_db is not None and len(df_db) > 0:
-                self.db_da.savedata(df_db)
+                # volgende kalenderdag om 00:00 lokale tijd, ook over een
+                # zomer- of wintertijdwissel heen
+                current_date = local_midnight(
+                    current_date.date() + datetime.timedelta(days=1)
+                )
 
         else:
             # For other sources that support range queries
