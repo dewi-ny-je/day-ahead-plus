@@ -90,20 +90,21 @@ class DaPrices:
                 )
 
                 try:
-                    # Fetch data for this specific day
-                    if source.lower() == "nordpool":
-                        daily_df = self._get_prices_nordpool(resolution, current_date)
-
-                    if daily_df is not None and len(daily_df) > 0:
-                        if df_db is None:
-                            df_db = daily_df
-                        else:
-                            df_db = pd.concat([df_db, daily_df], ignore_index=True)
-
+                    daily_df = self._get_prices_nordpool(resolution, current_date)
                 except Exception as ex:
                     logging.error(
                         f"Error fetching data for {current_date.date()}: {ex}"
                     )
+                    daily_df = None
+                if daily_df is None or len(daily_df) == 0:
+                    # stoppen bij de eerste ontbrekende dag: de volgende run
+                    # begint na de laatst opgeslagen prijs en haalt die dag
+                    # dan opnieuw op
+                    break
+                if df_db is None:
+                    df_db = daily_df
+                else:
+                    df_db = pd.concat([df_db, daily_df], ignore_index=True)
 
                 current_date = current_end
 
