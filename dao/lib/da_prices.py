@@ -45,17 +45,18 @@ class DaPrices:
             start = pd.Timestamp(year=now.year, month=now.month, day=now.day, tz="CET")
         else:
             start = _start
-        # end
+        tz = pytz.timezone("CET")
+
+        def local_midnight(day: datetime.date) -> datetime.datetime:
+            return tz.localize(datetime.datetime.combine(day, datetime.time()))
+
+        # end: 00:00 lokale tijd na vandaag, of na morgen vanaf 12:00
         if _end is None:
-            end = pd.Timestamp(year=now.year, month=now.month, day=now.day, tz="CET")
-            if now.hour < 12:
-                end = end + datetime.timedelta(days=1)
-            else:
-                end = end + datetime.timedelta(days=2)
+            days_ahead = 1 if now.hour < 12 else 2
+            end = local_midnight(now.date() + datetime.timedelta(days=days_ahead))
         else:
             end = _end
 
-        tz = pytz.timezone("CET")
         if start.tzinfo is None:
             start = tz.normalize(tz.localize(start))
 
@@ -82,24 +83,28 @@ class DaPrices:
             # Process each day in the range separately
             current_date = start
             while current_date < end:
-                # Create a date range for one day (end of current day)
-                current_end = current_date + datetime.timedelta(days=1)
+                # de volgende kalenderdag om 00:00 lokale tijd, ook over een
+                # zomer- of wintertijdwissel heen
+                current_end = local_midnight(
+                    current_date.date() + datetime.timedelta(days=1)
+                )
 
                 try:
-                    # Fetch data for this specific day
-                    if source.lower() == "nordpool":
-                        daily_df = self._get_prices_nordpool(resolution, current_date)
-
-                    if daily_df is not None and len(daily_df) > 0:
-                        if df_db is None:
-                            df_db = daily_df
-                        else:
-                            df_db = pd.concat([df_db, daily_df], ignore_index=True)
-
+                    daily_df = self._get_prices_nordpool(resolution, current_date)
                 except Exception as ex:
                     logging.error(
                         f"Error fetching data for {current_date.date()}: {ex}"
                     )
+                    daily_df = None
+                if daily_df is None or len(daily_df) == 0:
+                    # stoppen bij de eerste ontbrekende dag: de volgende run
+                    # begint na de laatst opgeslagen prijs en haalt die dag
+                    # dan opnieuw op
+                    break
+                if df_db is None:
+                    df_db = daily_df
+                else:
+                    df_db = pd.concat([df_db, daily_df], ignore_index=True)
 
                 current_date = current_end
 
