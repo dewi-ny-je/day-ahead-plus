@@ -270,7 +270,7 @@ as the other 28 were added.
 
 - `scenario-show <id>` confirms the resolved inputs before you spend solver
   time.
-- `scenario-run <id> --log` writes the combined Python and CBC log. Search it
+- `scenario-run <id> --log` writes the combined Python and solver log. Search it
   for the Dutch reasoning lines from day_ahead.py.
 - To see the per-interval dispatch (SoC, charge and discharge flows, machine
   on and off) and not only the verdict, write a short throwaway script. It
