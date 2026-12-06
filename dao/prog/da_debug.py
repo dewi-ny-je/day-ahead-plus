@@ -3796,10 +3796,11 @@ def _patch_list_restore_check() -> None:
 
 # Bouwt een klein maar structureel representatief 1-batterij/2-interval
 # SOS2-laad/ontlaadmodel (dezelfde vorm als day_ahead.py's echte battery-
-# sectie: ac_to_dc_w/ac_from_dc_w als SOS2-gewichten, soc als U+1-grens),
-# lost het op, en geeft (model, registry) terug — gebruikt door meerdere
+# sectie: ac_to_dc_w/ac_from_dc_w als gewichten per breekpunt, soc als
+# U+1-grens), lost het op met HiGHS, en geeft (model, registry) terug — gebruikt door meerdere
 # A3-zelftests zodat die niet elk hun eigen kopie van de modelopbouw nodig
-# hebben.
+# hebben. Met twee breekpunten per curve volstaat de som van de gewichten;
+# een SOS2-set zou niets extra's vastleggen en HiGHS kent geen SOS.
 def _build_synthetic_sos2_model():
     from mip import BINARY, CONTINUOUS, Model, maximize, xsum
 
@@ -3809,7 +3810,7 @@ def _build_synthetic_sos2_model():
     ac_from_dc_samples = [[0.0, 3.0]]
     dc_to_ac_samples = [[0.0, 3.3]]
 
-    model = Model()
+    model = Model(solver_name="HIGHS")
     ac_to_dc = [[model.add_var(var_type=CONTINUOUS, lb=0, ub=5) for _ in range(U)] for _ in range(B)]
     ac_to_dc_on = [[model.add_var(var_type=BINARY) for _ in range(U)] for _ in range(B)]
     ac_to_dc_w = [[[model.add_var(var_type=CONTINUOUS, lb=0, ub=1) for _ in range(CS)] for _ in range(U)] for _ in range(B)]
@@ -3828,12 +3829,10 @@ def _build_synthetic_sos2_model():
             model += xsum(ac_to_dc_w[b][u][cs] for cs in range(CS)) == 1
             model += xsum(ac_to_dc_w[b][u][cs] * ac_to_dc_samples[b][cs] for cs in range(CS)) == ac_to_dc[b][u]
             model += xsum(ac_to_dc_w[b][u][cs] * dc_from_ac_samples[b][cs] for cs in range(CS)) == dc_from_ac[b][u]
-            model.add_sos([(ac_to_dc_w[b][u][cs], ac_to_dc_samples[b][cs]) for cs in range(CS)], 2)
 
             model += xsum(ac_from_dc_w[b][u][ds] for ds in range(DS)) <= 1
             model += xsum(ac_from_dc_w[b][u][ds] * ac_from_dc_samples[b][ds] for ds in range(DS)) == ac_from_dc[b][u]
             model += xsum(ac_from_dc_w[b][u][ds] * dc_to_ac_samples[b][ds] for ds in range(DS)) == dc_to_ac[b][u]
-            model.add_sos([(ac_from_dc_w[b][u][ds], ac_from_dc_samples[b][ds]) for ds in range(DS)], 2)
 
             model += dc_from_ac[b][u] <= ac_to_dc_on[b][u] * 5
             model += ac_from_dc[b][u] <= ac_from_dc_on[b][u] * 3
@@ -4004,7 +4003,7 @@ def cmd_selftest(args: argparse.Namespace, data_dir: Path) -> int:
     def _var_registry_nested_containers():
         if mip is None:
             return  # mip not installed: nothing to test against
-        model = mip.Model()
+        model = mip.Model(solver_name="HIGHS")
         flat = [model.add_var(var_type=mip.CONTINUOUS) for _ in range(2)]
         nested = [
             [[model.add_var(var_type=mip.BINARY) for _k in range(2)] for _j in range(2)]
@@ -4123,7 +4122,7 @@ def cmd_selftest(args: argparse.Namespace, data_dir: Path) -> int:
             return
         from mip import CONTINUOUS, Model
 
-        model = Model()
+        model = Model(solver_name="HIGHS")
         cost = model.add_var(var_type=CONTINUOUS, lb=-1000, ub=1000)
         delivery = model.add_var(var_type=CONTINUOUS, lb=0, ub=1000)
         production = model.add_var(var_type=CONTINUOUS, lb=0, ub=1000)
@@ -4145,7 +4144,7 @@ def cmd_selftest(args: argparse.Namespace, data_dir: Path) -> int:
             return
         from mip import BINARY, Model, xsum
 
-        model = Model()
+        model = Model(solver_name="HIGHS")
         U = 121
         boiler_on = [model.add_var(var_type=BINARY) for _ in range(U)]
         c_contig = model.add_constr(xsum(boiler_on[u] for u in range(U)) == 0)
@@ -4154,7 +4153,7 @@ def cmd_selftest(args: argparse.Namespace, data_dir: Path) -> int:
         if sigma is None or "0..120" not in sigma:
             raise AssertionError(f"expected a full-horizon Σ collapse, got {sigma!r}")
 
-        model2 = Model()
+        model2 = Model(solver_name="HIGHS")
         boiler_on2 = [model2.add_var(var_type=BINARY) for _ in range(U)]
         c_sparse = model2.add_constr(
             boiler_on2[0] + boiler_on2[50] + boiler_on2[100] == 0
@@ -4171,7 +4170,7 @@ def cmd_selftest(args: argparse.Namespace, data_dir: Path) -> int:
         if mip is None:
             return
         for signature, expected_label in _CONSTRAINT_PATTERNS.items():
-            model = mip.Model()
+            model = mip.Model(solver_name="HIGHS")
             fake_registry: dict = {}
             terms = []
             for _i, name in enumerate(sorted(signature)):
@@ -4185,7 +4184,7 @@ def cmd_selftest(args: argparse.Namespace, data_dir: Path) -> int:
                     f"pattern {sorted(signature)} expected {expected_label!r}, got {got!r}"
                 )
         # unmatched signature: falls back to None, does not raise
-        model = mip.Model()
+        model = mip.Model(solver_name="HIGHS")
         v = model.add_var(var_type=mip.CONTINUOUS)
         c = model.add_constr(v == 0)
         got = _match_pattern(c, {v.idx: ("totally_unmatched_container", (0,))})
@@ -4215,7 +4214,7 @@ def cmd_selftest(args: argparse.Namespace, data_dir: Path) -> int:
             return
         from mip import BINARY, CONTINUOUS, INTEGER, Model
 
-        model = Model()
+        model = Model(solver_name="HIGHS")
         used_int = model.add_var(var_type=INTEGER, lb=0, ub=5)
         dangling_int = model.add_var(var_type=INTEGER, lb=0, ub=5)
         used_bin = model.add_var(var_type=BINARY)
@@ -4251,7 +4250,7 @@ def cmd_selftest(args: argparse.Namespace, data_dir: Path) -> int:
         patches = _PatchList()
         _install_add_var_capture(patches, target)
         try:
-            model = Model()
+            model = Model(solver_name="HIGHS")
             named = model.add_var(var_type=CONTINUOUS)
             unregistered = model.add_var(var_type=CONTINUOUS)
             line = sys._getframe().f_lineno - 1
