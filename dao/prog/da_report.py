@@ -1144,7 +1144,8 @@ class Report(DaBase):
 
         # fill 0 for missing records
         if (agg == "uur") and (sensor_type == "quantity"):
-            df_insert = pd.DataFrame(columns=list(df_raw.columns.values))
+            columns = list(df_raw.columns.values)
+            missing_rows = []
             if len(df_raw) > 0:
                 # de ontbrekende uren worden in utc geteld, zodat het dubbele
                 # uur bij de overgang naar wintertijd meetelt en het
@@ -1161,7 +1162,7 @@ class Report(DaBase):
                     if slot in present:
                         continue
                     new_tijd = pd.to_datetime(datetime.datetime.fromtimestamp(slot))
-                    df_insert.loc[len(df_insert.index)] = {
+                    missing_rows.append({
                         "uur": new_tijd.strftime("%H:00"),
                         "tijd": new_tijd,
                         "tot": new_tijd,
@@ -1169,9 +1170,10 @@ class Report(DaBase):
                         col_name: 0,
                         "dim": dim,
                         "slot": slot,
-                    }
+                    })
 
-            if len(df_insert) > 0:
+            if missing_rows:
+                df_insert = pd.DataFrame(missing_rows, columns=columns)
                 df_insert.index = df_insert["tijd"]
                 df_raw = pd.concat([df_raw, df_insert])
                 df_raw = df_raw.sort_values("slot", kind="stable")
@@ -3622,7 +3624,7 @@ class Report(DaBase):
         count = 0
         df = sensor_data.iloc[::-1]
         for row in df.itertuples():
-            if row.hp > 0:
+            if row.hp > 0.05:    # Standby usage of <50 W is not considered an indication that the pump is running
                 count += 1
             else:
                 break
