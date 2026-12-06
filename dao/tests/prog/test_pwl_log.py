@@ -29,7 +29,15 @@ for _p in (str(_REPO_ROOT), str(_PROG_DIR)):
         sys.path.insert(0, _p)
 
 mip = pytest.importorskip("mip")
-from mip import BINARY, CONTINUOUS, HIGHS, INTEGER, Model, OptimizationStatus, xsum  # noqa: E402
+from mip import (  # noqa: E402
+    BINARY,
+    CONTINUOUS,
+    HIGHS,
+    INTEGER,
+    Model,
+    OptimizationStatus,
+    xsum,
+)
 
 from dao.prog.day_ahead import _link_pwl  # noqa: E402
 
