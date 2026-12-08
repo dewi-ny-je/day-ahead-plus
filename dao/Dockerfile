@@ -1,6 +1,6 @@
 ARG BUILD_ARCH=amd64
 ARG BUILD_VERSION
-FROM ghcr.io/hassio-addons/debian-base/${BUILD_ARCH}:9.3.0 AS builder
+FROM ghcr.io/hassio-addons/debian-base/${BUILD_ARCH}:9.5.2 AS builder
 ARG BUILD_ARCH
 
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
@@ -33,7 +33,7 @@ WORKDIR /root/dao/webserver
 RUN  npm ci \
      && npm run build
 
-FROM ghcr.io/hassio-addons/debian-base/${BUILD_ARCH}:9.3.0
+FROM ghcr.io/hassio-addons/debian-base/${BUILD_ARCH}:9.5.2
 ARG BUILD_ARCH
 ENV ENV_BUILD_ARCH=$BUILD_ARCH
 
@@ -48,9 +48,6 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     file mariadb-client inotify-tools procps \
     postgresql-client sqlite3 wget nano git ca-certificates \
     python3 python3-venv
-
-# The compiler toolchain for use_self_compiled_miplib is installed on demand
-# by prog/build_miplib.sh, so it is not part of the image
 
 # Copy software for add-on
 RUN mkdir /root/dao
