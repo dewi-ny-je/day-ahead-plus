@@ -215,8 +215,7 @@ def test_heat_pump_starts_before_power_write_failure(monkeypatch, caplog, reject
 def test_optimization_finishes_after_home_assistant_write_failures(
     monkeypatch, caplog, reject_write,
 ):
-    from matplotlib.figure import Figure
-
+    from dao.prog import da_calc_graph
     from dao.prog.da_debug import ReplayIO
     from dao.prog.scenarios import load
     from dao.prog.scenarios.build_snapshot import (
@@ -270,7 +269,7 @@ def test_optimization_finishes_after_home_assistant_write_failures(
         patch.setattr(calc, "set_state", Mock())
         patch.setattr(calc, "save_df", Mock())
         chart = Mock()
-        patch.setattr(Figure, "savefig", chart)
+        patch.setattr(da_calc_graph, "write_calc_graph", chart)
 
         assert calc.run_task_function("calc_optimum", logfile=False) == 0
         assert replay._model.num_solutions > 0
