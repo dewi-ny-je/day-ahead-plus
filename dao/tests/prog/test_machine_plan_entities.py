@@ -2,13 +2,14 @@ import datetime as dt
 import logging
 from types import SimpleNamespace
 
+from requests import RequestException
+
 from dao.prog.day_ahead import DaCalc
 from dao.prog.utils import parse_window_state
 
 
 class _Calc:
     _read_planned_datetime = DaCalc._read_planned_datetime
-    _write_planned_datetime = DaCalc._write_planned_datetime
     _read_machine_window = DaCalc._read_machine_window
     _reset_instant_start = DaCalc._reset_instant_start
     _planned_program_index = DaCalc._planned_program_index
@@ -29,7 +30,7 @@ class _Calc:
 
     def turn_off(self, entity_id):
         if self.fail_write:
-            raise ValueError("service call failed")
+            raise RequestException("service call failed")
         self.turned_off.append(entity_id)
 
     def get_state(self, entity_id):
@@ -39,7 +40,7 @@ class _Calc:
 
     def call_service(self, service, **kwargs):
         if self.fail_write:
-            raise ValueError("service call failed")
+            raise RequestException("service call failed")
         self.written.append((service, kwargs))
 
 
@@ -73,32 +74,6 @@ def test_unparsable_state_warns_and_returns_none(caplog):
 
     assert result is None
     assert "unknown" in caplog.text
-
-
-def test_write_calls_set_datetime():
-    calc = _Calc()
-
-    assert calc._write_planned_datetime(
-        "input_datetime.wm_end", "2026-11-05 16:00", "wm"
-    )
-    assert calc.written == [
-        (
-            "set_datetime",
-            {"entity_id": "input_datetime.wm_end", "datetime": "2026-11-05 16:00"},
-        )
-    ]
-
-
-def test_failed_write_warns_and_returns_false(caplog):
-    calc = _Calc(fail_write=True)
-
-    with caplog.at_level(logging.WARNING):
-        ok = calc._write_planned_datetime(
-            "input_datetime.wm_end", "2026-11-05 16:00", "wm"
-        )
-
-    assert not ok
-    assert "input_datetime.wm_end" in caplog.text
 
 
 RUN = dt.timedelta(hours=2)

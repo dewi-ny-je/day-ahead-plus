@@ -574,7 +574,7 @@ class DaPrices:
         api_url = api_url.replace("<hours>", str(fetch_hours))
         api_url = api_url.replace("<region>", self.country)
         if key is not None:
-            api_url= api_url.replace("<key>", key)
+            api_url = api_url.replace("<key>", key)
         try:
             resp = get(api_url, timeout=HTTP_TIMEOUT)
         except Exception as ex:
