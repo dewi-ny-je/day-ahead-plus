@@ -2600,11 +2600,10 @@ class DaCalc(DaBase):
                 boiler_heating_hours = math.ceil(
                     boiler_heat_k / (boiler_heating_rate[1] / hour_fraction[1])
                 )
-                # keep part of an hour for the heat pump, so hours_avail stays
-                # positive when the boiler would need the whole horizon
-                boiler_heating_hours = min(
-                    boiler_heating_hours, max(0, math.ceil(hours_avail) - 1)
-                )
+                # the boiler takes at most half of the hours, so the heat pump
+                # keeps whole hours to plan its own blocks in, also when the
+                # tank would need the whole horizon to reach its setpoint
+                boiler_heating_hours = min(boiler_heating_hours, math.floor(hours_avail / 2))
                 hours_avail -= boiler_heating_hours
             logging.info(f"Beschikbaar zijn: {hours_avail} uur")
 
