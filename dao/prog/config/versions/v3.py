@@ -20,8 +20,8 @@ from ..models.devices.heating import HeatingConfig
 from ..models.devices.machines import MachineConfig
 from ..models.devices.solar import SolarConfig
 from ..models.grid import GridConfig
-from ..models.known_loads import KnownLoadConfig
 from ..models.homeassistant import HomeAssistantConfigV3
+from ..models.known_loads import KnownLoadConfig
 from ..models.meteo import MeteoConfig, WeatherConfig
 from ..models.notifications import NotificationsConfig
 from ..models.pricing import PricingConfig
