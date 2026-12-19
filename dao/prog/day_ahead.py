@@ -2613,7 +2613,9 @@ class DaCalc(DaBase):
                     intervals_boiler_direct_opwarmen += max(0,(boiler_max_temp - max(boiler_act_temp, boiler_min_temp))) / (boiler_heating_rate[1]-boiler_cooling[1])
                 hours_boiler_direct_opwarmen = intervals_boiler_direct_opwarmen * self.interval_s/3600
                 boiler_heating_hours = hours_boiler_direct_opwarmen + math.ceil(boiler_cooling[1] * hours_avail / boiler_heating_rate[1])
-                hours_avail -= boiler_heating_hours
+                # a cold tank with a slow heating rate can need more hours
+                # than the horizon holds; the heat pump then gets none
+                hours_avail = max(0, hours_avail - boiler_heating_hours)
             logging.info(f"Beschikbaar zijn: {hours_avail} uur")
 
             if self.hp_adjustment == "on/off":
