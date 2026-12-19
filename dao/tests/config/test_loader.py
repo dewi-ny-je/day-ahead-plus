@@ -5,6 +5,7 @@ Tests for configuration loader.
 import json
 
 import pytest
+import yaml
 
 from dao.prog.config.loader import (
     CURRENT_VERSION,
@@ -240,7 +241,7 @@ class TestConfigCache:
 
         config1, _ = config_cache.get(config_path)
 
-        with pytest.raises(Exception):
+        with pytest.raises(yaml.YAMLError):
             config_cache.get(broken_path)
 
         # the first file is read again, not served from the cache
