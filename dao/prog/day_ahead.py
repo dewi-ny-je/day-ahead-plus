@@ -751,9 +751,9 @@ class DaCalc(DaBase):
             b_l = b_l[:-1]
         while len(b_l) < len(uur):
             b_l.append(b_l[-1])
+        b_l[0] *= interval_fraction_first_interval
         # prognoses van de bekende lasten (niet door DAO gestuurd): de energie in kWh die
         # in iedere stap valt, voor de eerste stap vanaf het begin van de run.
-        # b_l wordt overal met interval_fraction vermenigvuldigd.
         kl_l = [0.0] * U
         kl_stored_entries = None
         if self.config.known_loads and U > 0:
@@ -766,7 +766,7 @@ class DaCalc(DaBase):
             kl_l = known_loads.align_entries(
                 kl_entries, slot_start, slot_end
             )
-            b_l = [b_l[u] + kl_l[u] / interval_fraction[u] for u in range(U)]
+            b_l = [b_l[u] + kl_l[u] for u in range(U)]
             if (
                 not self.debug
                 and kl_stored_entries is not None
@@ -3369,7 +3369,7 @@ class DaCalc(DaBase):
             model += (
                 c_l[u]
                 == c_t[u]
-                + b_l[u] * interval_fraction[u]
+                + b_l[u]
                 + xsum(ac_to_dc[b][u] - ac_from_dc[b][u] for b in range(B))
                 * hour_fraction[u]
                 +
@@ -3580,7 +3580,7 @@ class DaCalc(DaBase):
                 solar_hour_sum_org[u] += solar_prod[s][u]  # pv_ac[s][u].x
                 solar_hour_sum_opt[u] += pv_ac[s][u].x
             netto = (
-                b_l[u] * interval_fraction[u]
+                b_l[u]
                 + c_b[u].x
                 + c_hp[u].x
                 + c_ev_sum[u]
@@ -3923,7 +3923,7 @@ class DaCalc(DaBase):
             row = row + [
                 c_l[u].x,
                 c_t[u].x,
-                b_l[u] * interval_fraction[u],
+                b_l[u],
                 c_b[u].x,
                 c_hp[u].x,
                 c_ev_sum[u],
@@ -4691,7 +4691,7 @@ class DaCalc(DaBase):
             c_t_n.append(-c_t[u].x/hour_fraction[u])
             c_l_p.append(c_l[u].x/hour_fraction[u])
             kl_n.append(-kl_l[u] / hour_fraction[u])
-            base_n.append(-b_l[u] * interval_fraction[u] / hour_fraction[u] - kl_n[u])
+            base_n.append(-b_l[u]/hour_fraction[u] - kl_n[u])
             boiler_n.append(-c_b[u].x/hour_fraction[u])
             heatpump_n.append(-c_hp[u].x/hour_fraction[u])
             ev_n.append(-c_ev_sum[u]/hour_fraction[u])
@@ -4710,7 +4710,7 @@ class DaCalc(DaBase):
                 max_y,
                 c_l_p[u] + pv_p_org[u] + accu_out_p[u],
                 (abs(c_t[u].x)
-                + b_l[u] * interval_fraction[u]
+                + b_l[u]
                 + c_b[u].x
                 + c_hp[u].x
                 + c_ev_sum[u]
