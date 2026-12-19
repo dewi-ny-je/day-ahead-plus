@@ -169,13 +169,13 @@ class DaCalc(DaBase):
             return
         self.interval_name = "uur" if self.interval == "1hour" else "kwartier"
         self.steps_day = 24 if self.interval == "1hour" else 96
-        self.history_options = self.config.history
+        self.keep_history_days = self.config.dao.keep_history_days
         self.boiler_options = self.config.boiler
         self.battery_options = self.config.battery
         self.prices_options = self.config.prices
         self.ev_options = self.config.electric_vehicle
         self.heating_options = self.config.heating
-        self.use_calc_baseload = self.config.use_calc_baseload
+        self.use_calc_baseload = self.config.baseload.calc
         self.hp_present = False
         self.hp_enabled = False
         self.hp_adjustment = None
@@ -544,7 +544,7 @@ class DaCalc(DaBase):
                 base_cons = base_cons + self.get_calculated_baseload(weekday)
         else:
             logging.info("Baseload uit instellingen")
-            base_cons = self.config.baseload
+            base_cons = self.config.baseload.fixed
             # net als hierboven: alleen bij meer dan een dag de volgende dag
             # erbij, anders schuift de staart een dag op
             if len(fixed_price_data) > self.steps_day:
@@ -567,7 +567,7 @@ class DaCalc(DaBase):
                     weekday = (weekday + 1) % 7
                     base_cons += self.get_calculated_baseload(weekday)
                 else:
-                    base_cons += self.config.baseload
+                    base_cons += self.config.baseload.fixed
                 count += 24
 
         # 0.015 kWh/J/cm² productie van mijn panelen per J/cm²
@@ -751,9 +751,9 @@ class DaCalc(DaBase):
             b_l = b_l[:-1]
         while len(b_l) < len(uur):
             b_l.append(b_l[-1])
+        b_l[0] *= interval_fraction_first_interval
         # prognoses van de bekende lasten (niet door DAO gestuurd): de energie in kWh die
         # in iedere stap valt, voor de eerste stap vanaf het begin van de run.
-        # b_l wordt overal met interval_fraction vermenigvuldigd.
         kl_l = [0.0] * U
         kl_stored_entries = None
         if self.config.known_loads and U > 0:
@@ -766,7 +766,7 @@ class DaCalc(DaBase):
             kl_l = known_loads.align_entries(
                 kl_entries, slot_start, slot_end
             )
-            b_l = [b_l[u] + kl_l[u] / interval_fraction[u] for u in range(U)]
+            b_l = [b_l[u] + kl_l[u] for u in range(U)]
             if (
                 not self.debug
                 and kl_stored_entries is not None
@@ -896,6 +896,13 @@ class DaCalc(DaBase):
         pv_prod_ac = []
         charge_stages = []
         discharge_stages = []
+        # The first slot can already be in progress. The extended horizon uses hourly slots.
+        slot_starts = [time.hour * 60 + time.minute for time in tijd]
+        slot_ends = [
+            minute + (self.interval_s // 60 if u == 0 else round(hour_fraction[u] * 60))
+            for u, minute in enumerate(slot_starts)
+        ]
+        slot_starts[0] = start_dt.hour * 60 + start_dt.minute
         for b in range(B):
             pv_prod_ac.append([])
             pv_prod_dc.append([])
@@ -918,21 +925,14 @@ class DaCalc(DaBase):
             max_discharge_power.append(discharge_stages[b][-1]["power"] / 1000)
 
             # reduced power
-            red_hours = self.battery_options[b].reduced_hours or {}
+            windows = self.battery_options[b].reduced_hours
+            max_inverter_power = max(max_charge_power[b], max_discharge_power[b])
             red_power = []
-            reduced = False
-            for _u in range(U):
-                red_power.append(max(max_charge_power[b], max_discharge_power[b]))
-            for key, value in red_hours.items():
-                reduced = True
-                hour = int(key)
-                power = value / 1000
-                for u in range(U):
-                    int_uur = int(uur[u][0:2])
-                    if int_uur == hour:
-                        red_power[u] = power
+            for start, end in zip(slot_starts, slot_ends, strict=True):
+                limits = (window.power / 1000 for window in windows if window.overlaps(start, end))
+                red_power.append(min(max_inverter_power, min(limits, default=max_inverter_power)))
             reduce_power_hours.append(red_power)
-            if reduced:
+            if windows:
                 if self.log_level == logging.DEBUG:
                     logging.debug(f"Reduced hours for {self.battery_options[b].name}")
                     logging.info("hour max-power(kW)")
@@ -1906,6 +1906,7 @@ class DaCalc(DaBase):
         ampere_factor = []
         ev_instant_charge = []
         ev_switch_cost = []
+        ev_was_charging = []
         ev_low_soc_cost = []
         ev_capacity = []
         ECS = []
@@ -2058,12 +2059,13 @@ class DaCalc(DaBase):
             max_possible = (
                 max_power[e] * hours_avail * ev_charge_stages[e][-1]["efficiency"]
             )
-            if (
-                (ready >= start_dt)
-                and (e_needed > max_possible)
-                and ev_plugged_in[e]
-                and (ev_position[e] == "home")
-            ):
+            # Charging is also planned when the EV is away or not plugged in,
+            # so the target must be capped here too. Otherwise the model must
+            # deliver more energy than fits before the deadline: INFEASIBLE.
+            # Compare with tijd[0], as the planning check below does: a deadline
+            # between the interval start and start_dt is still planned
+            # (hours_avail is 0 then).
+            if (ready > tijd[0]) and (e_needed > max_possible):
                 logging.warning(
                     f"Er is te weinig tijd om tot {wished_level[e]}% te laden"
                 )
@@ -2094,6 +2096,11 @@ class DaCalc(DaBase):
             logging.info(
                 f"Afgerond naar hele intervallen: {intervals_needed[e]} "
                 f"{self.interval_name}"
+            )
+            ev_was_charging.append(
+                old_switch_state == "on"
+                and ev_plugged_in[e]
+                and ev_position[e] == "home"
             )
             logging.info(f"Stand laden schakelaar: {old_switch_state}")
             logging.info(f"Stand aantal ampere laden: {old_ampere_state} A")
@@ -2401,9 +2408,15 @@ class DaCalc(DaBase):
                     ev_boundary_stop[e][u] for u in range(ready_u[e] + 1)
                 )
 
+                # Include an interruption at the start of the horizon
+                # when an existing charging session is resumed later.
+                initial_interruption = (
+                    2 * ev_is_off[e][0] if ev_was_charging[e] else 0
+                )
                 model += (
                     ev_start_stops_sum[e]
                     == (ev_partial_sum[e] + ev_boundary_sum[e]) * 2 - 2
+                    + initial_interruption
                 )
 
                 # equality relaxed to a small epsilon band: energy_needed[e]
@@ -2618,17 +2631,19 @@ class DaCalc(DaBase):
                 model.add_var(var_type=CONTINUOUS, lb=0, ub=10000) for _ in range(U)
             ]
 
+            # maximaal 48 uur vooruit plannen
             hours_avail = min(48, sum(hour_fraction))
+            hp_horizon = hours_avail
+            hours_boiler_direct_opwarmen = 0
             if boiler_heated_by_heatpump:
-                # heat pump hours the boiler needs: its cooling loss over the
-                # horizon plus the gap between the tank and its setpoint
-                boiler_heat_k = boiler_cooling[1] / hour_fraction[1] * hours_avail + max(
-                    0.0, boiler_max_temp - boiler_act_temp
-                )
-                boiler_heating_hours = math.ceil(
-                    boiler_heat_k / (boiler_heating_rate[1] / hour_fraction[1])
-                )
-                hours_avail -= boiler_heating_hours
+                intervals_boiler_direct_opwarmen = max(0,boiler_min_temp - boiler_act_temp) / (boiler_heating_rate[1]-boiler_cooling[1])
+                if boiler_instant_start:
+                    intervals_boiler_direct_opwarmen += max(0,(boiler_max_temp - max(boiler_act_temp, boiler_min_temp))) / (boiler_heating_rate[1]-boiler_cooling[1])
+                hours_boiler_direct_opwarmen = intervals_boiler_direct_opwarmen * self.interval_s/3600
+                boiler_heating_hours = hours_boiler_direct_opwarmen + math.ceil(boiler_cooling[1] * hours_avail / boiler_heating_rate[1])
+                # a cold tank with a slow heating rate can need more hours
+                # than the horizon holds; the heat pump then gets none
+                hours_avail = max(0, hours_avail - boiler_heating_hours)
             logging.info(f"Beschikbaar zijn: {hours_avail} uur")
 
             if self.hp_adjustment == "on/off":
@@ -2701,119 +2716,7 @@ class DaCalc(DaBase):
                     for u in range(U):
                         model += c_hp[u] == hp_power * hp_on[u] * hour_fraction[u]
                         model += h_hp[u] == c_hp[u] * cop
-                    """        
-                    # running block:
-                    run_hours = report.get_heatpump_run_hours()
-                    if run_hours < 0:
-                        logging.info(f"Kan starturen wp niet bepalen")
-                        if run_hours == -1:
-                            logging.info(f"geen wp-sensor(s) geconfigureerd bij 'report'")
-                        if run_hours == -2:
-                            logging.info(f"geen data in geconfigureerde wp-sensor(s)")
-                        first_block_len = min_run_length
-                        first_block_start = None
-                    elif run_hours == 0:
-                        first_block_len = min_run_length
-                        first_block_start = None
-                    elif run_hours < min_run_length:
-                        first_block_len = min_run_length - run_hours
-                        first_block_start = 0
-                    else:  # run_hours >= min_run_length
-                        first_block_len = min_run_length
-                        first_block_start = None
-                    if run_hours == 0:
-                        logging.info(f"Warmtepomp staat stil")
-                    else:
-                        logging.info(f"Warmtepomp draait minimaal {run_hours} uur")
-                    # number of bloks
-                    blocks_num = math.ceil(hp_hours / min_run_length)
-                    # length of lastblock
-                    last_block_len = (hp_hours - first_block_len) % min_run_length
-                    if last_block_len == 0:
-                        last_block_len = min_run_length
 
-                    e_needed = hp_hours * hp_power
-                    # Elektrical energy to be optimized in kWh
-                    logging.info(
-                        f"Elektriciteit benodigd:{e_needed:.1f} kWh, cop: {cop:.1f}, "
-                        f"vermogen: {hp_power:.1f} kW, warmtepomp draait: {hp_hours} uur"
-                    )
-                    if last_block_len < min_run_length:
-                        logging.info(
-                            f"Aantal blokken: {blocks_num - 1} van {min_run_length} uur"
-                        )
-                        logging.info(f"Laatste blok: {last_block_len} uur")
-                        logging.info(f"Totaal aantal blokken: {blocks_num}")
-                    else:
-                        logging.info(
-                            f"Aantal blokken: {blocks_num} van {min_run_length} uur"
-                        )
-
-                    # alles omzetten naar het goede interval:
-                    block_len = []
-                    # eerste blok
-                    block_len.append(first_block_len * 3600/self.interval_s)
-                    # tussenliggende blokken
-                    for j in range(blocks_num)[1:-1]:
-                        block_len.append(min_run_length * 3600/self.interval_s)
-                    # laatste
-                    block_len.append(last_block_len * 3600/self.interval_s)
-
-                    # constraint 1
-                    # A−t ≤ (tmax−t)(1−Xt) for all t
-                    # "vertaald": hp_start_index − u ≤ (U−u) * (1−hp_on[u]) for all u
-
-                    hp_bl_on = [
-                        [model.add_var(var_type=BINARY) for _ in range(U)]
-                        for _ in range(blocks_num)
-                    ]
-                    hp_start_index = [
-                        model.add_var(var_type=INTEGER, lb=0, ub=U - 1)
-                        for _ in range(blocks_num)
-                    ]
-                    if first_block_start is not None:
-                        model += hp_start_index[0] == first_block_start * 3600/self.interval_s
-                    for j in range(blocks_num):
-                        for u in range(U):
-                            model += (hp_start_index[j] - u) <= (U - u) * (
-                                1 - hp_bl_on[j][u]
-                            )
-
-                    # constraint 2
-                    # t−(A+P) ≤ t(1−Xt) for all t
-                    # "vertaald": u−(hp_start_index+run_length-1) ≤ u * (1−hp_bl_on[u]) for all u
-                    for j in range(blocks_num):
-                        for u in range(U):
-                            model += (u - (hp_start_index[j] + block_len[j] - 1)) <= (
-                                u * (1 - hp_bl_on[j][u])
-                            )
-
-                    # constraint 3
-                    # ∑tXt = P+1
-                    # "vertaald": xsum(hp_on[u] for all u) == min_run_length
-                    for j in range(blocks_num):
-                        model += xsum(hp_bl_on[j][u] for u in range(U)) == block_len[j]
-
-                    # aanvullend
-                    # Constraint 4: blocks mogen niet overlappen
-                    for j in range(blocks_num)[1:]:
-                        model += (
-                            hp_start_index[j - 1] + block_len[j - 1]
-                            <= hp_start_index[j]
-                        )
-
-                    for u in range(U):
-                        # constraint 5: hp_bl_on -> hp_on
-                        model += hp_on[u] == xsum(
-                            hp_bl_on[j][u] for j in range(blocks_num)
-                        )
-                        # constraint 6 : -> consumption
-                        model += c_hp[u] == hp_power * hp_on[u] * hour_fraction[u]
-                        # constrant 7: ieder interval/uur of boiler of wp
-                        if boiler_heated_by_heatpump:
-                            model += hp_on[u] + boiler_on[u] <= 1
-                        """
-                    # constraint 6 : -> consumption
                     for u in range(U):
                         model += c_hp[u] == hp_power * hp_on[u] * hour_fraction[u]
                 else:
@@ -2895,10 +2798,6 @@ class DaCalc(DaBase):
                 for u in range(U):
                     for s in range(S):
                         model += p_hp[s][u] == hp_stages[s]["max_power"] * hp_s_w[u][s]
-                    """
-                    # ieder interval/uur maar een aan
-                    model += (xsum(hp_s_on[s][u] for s in range(S))) == 1
-                    """
                     # _link_pwl legt ook sum(hp_s_w[u][1:]) == hp_on[u] vast
                     _link_pwl(model, hp_s_w[u][1:], exact=True, gate=hp_on[u])
 
@@ -2945,18 +2844,28 @@ class DaCalc(DaBase):
                 )
 
                 # som van alle geproduceerde warmte == benodigde warmte
+                if max_heat_prod < heat_needed:
+                    logging.warning(f"Er is te weinig vermogen en/of tijd beschikbaar om de "
+                                    f"gevraagde warmte ({heat_needed:.1f} kWh) te produceren;"
+                                    f"er wordt maximaal {max_heat_prod:.1f} kWh productie ingepland")
                 heat_needed = min(heat_needed, max_heat_prod)
+
+                hp_hours = hp_horizon
+                """
                 if heat_needed < min_heat_prod:
                     hp_hours = heat_needed / min_heat_power
                 else:
                     hp_hours = hours_avail * 0.9
                 hp_hours = math.floor(hp_hours)
                 logging.info(f"Aantal in te plannen uren: {hp_hours:.1f}")
+                """
 
+                #minimaal alle benodigde warmte inplannen
                 model += xsum(h_hp[u] for u in range(U)) >= heat_needed
-
             # tot hier alleen power en heat-curve regeling
 
+            # vanaf hier alle hp-regelingen
+            hp_plan_hours = hp_horizon
             # vanaf hier voor weer voor alle regelingen
             # als er geen warmtevraag is eerste uur geen verbruik
             if self.hp_heat_demand == "off":
@@ -2968,7 +2877,7 @@ class DaCalc(DaBase):
                 for u in range(1 if self.interval == "1hour" else 4):
                     model += hp_on[u] == 1
 
-            # running block:
+            # is de wp al aan het draaien
             run_hours = (
                 -1
                 if entity_heat_produced is None
@@ -2980,193 +2889,65 @@ class DaCalc(DaBase):
                     logging.info("geen wp-sensor(s) geconfigureerd")
                 if run_hours == -2:
                     logging.info("geen data in geconfigureerde wp-sensor(s)")
-                first_block_len = min_run_length
-                first_block_start = None
-            elif run_hours == 0:
-                first_block_len = min_run_length
-                first_block_start = None
-            elif run_hours < min_run_length and self.hp_heat_demand in ["eco", "max"]:
-                first_block_len = max(1, min_run_length - run_hours)
-                first_block_start = 0
-            else:  # run_hours >= min_run_length
-                first_block_len = min_run_length
-                first_block_start = None
-            if self.hp_heat_demand == "max":
-                first_block_start = 0
-            if run_hours == 0:
-                logging.info("Warmtepomp staat stil")
-            elif run_hours > 0:
-                logging.info(f"Warmtepomp draait al minimaal {run_hours} uur")
-            # number of bloks
-            if hp_hours / hours_avail > 0.8:
-                blocks_num = 0  # dus geen block-optimalisering
+                run_hours = 0
+
+            # If the pump will start in that interval
+            hp_start = [
+                model.add_var(var_type=BINARY) for _ in range(U)
+            ]
+            # If the pump will stop in that interval
+            hp_stop = [
+                model.add_var(var_type=BINARY) for _ in range(U)
+            ]
+
+            # aantal ingeplande uren.
+            planned_hours = 0
+            # aantal uren dat moet worden doorgedraaid als hp al draait
+            if run_hours > 0 and hours_boiler_direct_opwarmen <= 0 and self.hp_heat_demand != "off":
+                run_hours_at_start = min_run_length - run_hours
             else:
-                if self.hp_adjustment == "on/off":
-                    blocks_num = 1 + math.ceil(
-                        (hp_hours - first_block_len) / min_run_length
-                    )
+                run_hours_at_start = 0
+
+            for u in range(U):
+                # alleen inplannen binnen de hp horizon
+                if planned_hours >= hp_plan_hours:
+                    model += hp_on[u] == 0
                 else:
-                    blocks_num = math.ceil(
-                        min(
-                            hours_avail / (3 + min_run_length),
-                            hp_hours / min_run_length,
-                        )
-                    )
-                    # blocks_num = math.ceil(max(hours_avail / 4, hp_hours / min_run_length))
-            # if self.hp_adjustment!="on/off":
-            if blocks_num == 0:
-                logging.info(
-                    f"Omdat de wp meer dan 75% van de uren draait wordt de wp zonder "
-                    f'"min_run_length"={min_run_length} ingepland.'
-                )
-            else:
-                # block-optimalisering
-                if self.hp_adjustment == "on/off":
-                    min_run_length = max(
-                        min_run_length, math.floor(hp_hours / blocks_num)
-                    )
-                    # length of lastblock
-                    last_block_len = (hp_hours - first_block_len) % min_run_length
-                    if last_block_len == 0:
-                        last_block_len = min_run_length
-                else:
-                    # De blokken samen beslaan precies hp_hours: de uren die op het
-                    # minimale vermogen nodig zijn. Gebaseerd op hours_avail werd de
-                    # wp langer ingepland dan nodig (overproductie, ook in dure uren).
-                    if blocks_num > 1:
-                        rest_hours = hp_hours - first_block_len
-                        min_run_length = max(
-                            min_run_length, math.floor(rest_hours / (blocks_num - 1))
-                        )
-                        last_block_len = max(
-                            1, rest_hours - (blocks_num - 2) * min_run_length
+                    planned_hours += hour_fraction[u]
+                    # Relatie tussen aan/uit, starten en stoppen
+                    if u == 0:
+                        model += (
+                               hp_on[u] - (run_hours > 0) == hp_start[u] - hp_stop[u]
                         )
                     else:
-                        last_block_len = first_block_len
-                logging.info(f"Eerste blok van {first_block_len} uur")
-                if last_block_len != min_run_length:
-                    logging.info(
-                        f"Tussenin {blocks_num - 2} blokken van {min_run_length} uur"
-                    )
-                    logging.info(f"Laatste blok van {last_block_len:.1f} uur")
-                else:
-                    logging.info(
-                        f"Dan nog {blocks_num - 1} blokken van {min_run_length} uur"
-                    )
-                logging.info(f"Totaal aantal blokken: {blocks_num}")
-
-                # Add the contraints
-                """ 
-                https://math.stackexchange.com/questions/4929841/consecutive-binary-block-in-mip-modeling-with-variable-length
-                constr 1
-                A−t ≤ (tmax−t)(1−Xt) for all t
-                hp_start_index − u ≤ (U−u) * (1−hp_on[u]) for all u
-                constr 2
-                t−(A+P) ≤ t(1−Xt) for all t
-                u−(hp_start_index+run_length-1) ≤ u * (1−hp_on[u]) for all u
-                constr 3
-                ∑tXt = P+1
-                xsum(hp_on[u] for u in range(U)) == run_length
-                """
-
-                # blokken in uren: eerste, tussenliggende en laatste blok
-                block_h = [first_block_len]
-                for _ in range(blocks_num)[1:-1]:
-                    block_h.append(min_run_length)
-                block_h.append(last_block_len)
-
-                hp_bl_on = [
-                    [model.add_var(var_type=BINARY) for _ in range(U)]
-                    for _ in range(blocks_num)
-                ]
-                hp_start_index = [
-                    model.add_var(var_type=INTEGER, lb=0, ub=U - 1)
-                    for _ in range(blocks_num)
-                ]
-                if len(set(step_s)) == 1:
-                    # alle stappen even lang: een blok is een vast aantal stappen
-                    block_len = [int(h * 3600 / step_s[0]) for h in block_h]
-                    if first_block_start is not None:
-                        model += hp_start_index[0] == steps_covering_hours(
-                            step_h, 0, first_block_start
-                        )
-
-                    # constraint 1
-                    # A−t ≤ (tmax−t)(1−Xt) for all t
-                    # "vertaald": hp_start_index − u ≤ (U−u) * (1−hp_on[u]) for all u
-                    for j in range(blocks_num):
-                        for u in range(U):
-                            model += (hp_start_index[j] - u) <= (U - u) * (
-                                1 - hp_bl_on[j][u]
-                            )
-
-                    # constraint 2
-                    # t−(A+P) ≤ t(1−Xt) for all t
-                    # "vertaald": u−(hp_start_index+run_length-1) ≤ u * (1−hp_bl_on[u]) for all u
-                    for j in range(blocks_num):
-                        for u in range(U):
-                            model += (u - (hp_start_index[j] + block_len[j] - 1)) <= (
-                                U * (1 - hp_bl_on[j][u])
-                            )
-
-                    # constraint 3
-                    # ∑tXt = P+1
-                    # "vertaald": xsum(hp_on[u] for all u) == min_run_length
-                    for j in range(blocks_num):
-                        model += xsum(hp_bl_on[j][u] for u in range(U)) == block_len[j]
-
-                    # aanvullend
-                    # Constraint 4: blocks mogen niet overlappen
-                    for j in range(blocks_num)[1:]:
                         model += (
-                            hp_start_index[j - 1] + block_len[j - 1] <= hp_start_index[j]
-                        )
-                else:
-                    # stappen van ongelijke lengte (kwartieren en daarna hele uren in
-                    # de staart): een blok is een aaneengesloten reeks stappen die
-                    # samen minstens block_h uur beslaat, en hooguit zoveel meer als
-                    # het verschil tussen de langste en de kortste stap
-                    hp_bl_st = [
-                        [model.add_var(var_type=BINARY) for _ in range(U)]
-                        for _ in range(blocks_num)
-                    ]
-                    slack_h = max(step_h) - min(step_h)
-                    for j in range(blocks_num):
-                        # precies een begin per blok, en het begin van het blok
-                        # bepaalt de startindex
-                        model += xsum(hp_bl_st[j][u] for u in range(U)) == 1
-                        model += hp_start_index[j] == xsum(
-                            u * hp_bl_st[j][u] for u in range(U)
-                        )
-                        for u in range(U):
-                            # aan alleen als het vorige interval aan was of het blok
-                            # hier begint
-                            prev_on = hp_bl_on[j][u - 1] if u > 0 else 0
-                            model += hp_bl_on[j][u] <= prev_on + hp_bl_st[j][u]
-                            model += hp_bl_st[j][u] <= hp_bl_on[j][u]
-                        block_hours = xsum(hp_bl_on[j][u] * step_h[u] for u in range(U))
-                        model += block_hours >= block_h[j]
-                        model += block_hours <= block_h[j] + slack_h
-                    if first_block_start is not None:
-                        model += hp_start_index[0] == steps_covering_hours(
-                            step_h, 0, first_block_start
-                        )
-                    # blokken mogen niet overlappen
-                    for j in range(blocks_num)[1:]:
-                        model += (
-                            hp_start_index[j - 1]
-                            + xsum(hp_bl_on[j - 1][u] for u in range(U))
-                            <= hp_start_index[j]
+                                hp_on[u] - hp_on[u-1] == hp_start[u] - hp_stop[u]
                         )
 
-                for u in range(U):
-                    # constraint 5: hp_bl_on -> hp_on
-                    model += hp_on[u] == xsum(hp_bl_on[j][u] for j in range(blocks_num))
+                    # Niet tegelijkertijd starten en stoppen
+                    model += hp_start[u] + hp_stop[u] <= 1
 
-            # constrant 7: ieder interval/uur of boiler of wp
-            for u in range(U):
-                if boiler_heated_by_heatpump:
-                    model += hp_on[u] + boiler_heat[u] <= 1
+                    # Minimale draaitijd na iedere start
+                    if sum(hour_fraction[:u]) < run_hours_at_start:
+                        elapsed = run_hours + sum(hour_fraction[:u])
+                        model += hp_on[u] == 1
+                    else:
+                        elapsed = 0
+                    for j in range(u, U):
+                        elapsed += hour_fraction[j]
+                        model += hp_on[j] >= hp_start[u]
+                        if elapsed >= min_run_length:
+                            break
+
+                    # is resterende tijd lang genoeg
+                    remaining_time = sum(hour_fraction[u:])
+                    if remaining_time < min_run_length:
+                        # Start verbieden
+                        model += hp_start[u] == 0
+
+                    # boiler en hp mogen niet tegelijk verwarmen
+                    if boiler_heated_by_heatpump:
+                        model += hp_on[u] + boiler_heat[u] <= 1
 
         ########################################################################
         # apparaten /machines
@@ -3588,7 +3369,7 @@ class DaCalc(DaBase):
             model += (
                 c_l[u]
                 == c_t[u]
-                + b_l[u] * interval_fraction[u]
+                + b_l[u]
                 + xsum(ac_to_dc[b][u] - ac_from_dc[b][u] for b in range(B))
                 * hour_fraction[u]
                 +
@@ -3664,7 +3445,7 @@ class DaCalc(DaBase):
         #        strategy optimization
         #####################################################
         # settings
-        max_gap = abs(self.config.max_gap.resolve(self.ha_getter))
+        max_gap = abs(self.config.optimize.max_gap.resolve(self.ha_getter))
         max_gap = max(0.00001, min(max_gap, 1.0))  # clamp to [0.00001, 1.0]
 
         model.max_mip_gap_abs = max_gap
@@ -3696,14 +3477,15 @@ class DaCalc(DaBase):
             # goedkoopste plan, en een overschot gaat naar de duurste uren.
             # De weging zit alleen in de doelfunctie, niet in cost, dus niet
             # in de kosten, de winst of het overzicht.
+            consumption_weight = self.config.optimize.consumption_weight
             try:
-                weight = float(self.config.consumption_weight.resolve(self.ha_getter))
+                weight = float(consumption_weight.resolve(self.ha_getter))
             except (AttributeError, TypeError, ValueError):
                 # entity bestaat niet, of staat op "unavailable"/"unknown"
                 weight = math.nan
             if math.isnan(weight):
                 logging.warning(
-                    f"'consumption weight' ({self.config.consumption_weight.value}) "
+                    f"'consumption weight' ({consumption_weight.value}) "
                     f"is geen getal, er wordt gerekend met 10"
                 )
                 weight = 10.0
@@ -3798,7 +3580,7 @@ class DaCalc(DaBase):
                 solar_hour_sum_org[u] += solar_prod[s][u]  # pv_ac[s][u].x
                 solar_hour_sum_opt[u] += pv_ac[s][u].x
             netto = (
-                b_l[u] * interval_fraction[u]
+                b_l[u]
                 + c_b[u].x
                 + c_hp[u].x
                 + c_ev_sum[u]
@@ -3864,22 +3646,10 @@ class DaCalc(DaBase):
         # resultaten warmtepomp
         if self.hp_present and self.hp_enabled:
             logging.info("Inzet warmtepomp")
-            if blocks_num > 0:
-                logging.info("Blokken:")
-            for j in range(blocks_num):
-                bl_steps = round(sum(hp_bl_on[j][u].x for u in range(U)))
-                logging.info(
-                    f"Bloknr {j} start {int(hp_start_index[j].x)} "
-                    f"lengte {bl_steps}"
-                    f" laatste {int(hp_start_index[j].x) + bl_steps - 1}"
-                )
-            logging.info("u   uur   tar    hp_s_on hp_on heat cons")
+            logging.info("u   uur   tar    hp_on  heat    cons")
             for u in range(U):
-                sum_hp_bl_on = 0
-                for j in range(blocks_num):
-                    sum_hp_bl_on += hp_bl_on[j][u].x
                 logging.info(
-                    f"{u}   {uur[u]} {pl[u]:6.4f}  {sum_hp_bl_on:6.2f} {round(hp_on[u].x)}"
+                    f"{u}   {uur[u]} {pl[u]:6.4f}  {round(hp_on[u].x)}"
                     f"   {h_hp[u].x:6.2f}  {c_hp[u].x:6.2f}"
                 )
             if self.hp_adjustment != "on/off":
@@ -4153,7 +3923,7 @@ class DaCalc(DaBase):
             row = row + [
                 c_l[u].x,
                 c_t[u].x,
-                b_l[u] * interval_fraction[u],
+                b_l[u],
                 c_b[u].x,
                 c_hp[u].x,
                 c_ev_sum[u],
@@ -4567,6 +4337,13 @@ class DaCalc(DaBase):
             ].entity_set_operating_mode_off
             bat_name = self.battery_options[b].name
             stop_inverter_id = self.battery_options[b].entity_stop_inverter
+            # charging or discharging without a stage power above 0 sets no
+            # state in the branches below; it then follows the planned power
+            new_state = (
+                battery_state_off_value
+                if abs(netto_vermogen_bat) <= 20
+                else battery_state_on_value
+            )
             if abs(netto_vermogen_bat) <= 20:
                 netto_vermogen_bat = 0
                 new_state = battery_state_off_value
@@ -4577,7 +4354,8 @@ class DaCalc(DaBase):
             elif (
                 minimum_power > 0
                 and abs(netto_vermogen_bat) < minimum_power
-                and stop_inverter_id is not None
+                and minimum_power <= round(reduce_power_hours[b][0] * 1000)
+                    and stop_inverter_id is not None
                 and (
                     len(reduce_power_low_soc[b]) == 0
                     or start_soc[b]
@@ -4913,7 +4691,7 @@ class DaCalc(DaBase):
             c_t_n.append(-c_t[u].x/hour_fraction[u])
             c_l_p.append(c_l[u].x/hour_fraction[u])
             kl_n.append(-kl_l[u] / hour_fraction[u])
-            base_n.append(-b_l[u] * interval_fraction[u] / hour_fraction[u] - kl_n[u])
+            base_n.append(-b_l[u]/hour_fraction[u] - kl_n[u])
             boiler_n.append(-c_b[u].x/hour_fraction[u])
             heatpump_n.append(-c_hp[u].x/hour_fraction[u])
             ev_n.append(-c_ev_sum[u]/hour_fraction[u])
@@ -4932,7 +4710,7 @@ class DaCalc(DaBase):
                 max_y,
                 c_l_p[u] + pv_p_org[u] + accu_out_p[u],
                 (abs(c_t[u].x)
-                + b_l[u] * interval_fraction[u]
+                + b_l[u]
                 + c_b[u].x
                 + c_hp[u].x
                 + c_ev_sum[u]
@@ -4952,7 +4730,7 @@ class DaCalc(DaBase):
             soc_p[b].append(soc[b][U].x)
             """
 
-        _g = self.config.graphics
+        _g = self.config.dao.graphics
         _gx = (_g.model_extra or {}) if _g else {}
 
         def graph_option(name: str, old_name: str, attr: str) -> bool:
@@ -4989,9 +4767,9 @@ class DaCalc(DaBase):
                 start_prediction_dt.isoformat() if horizon_extension > 0 else None
             ),
             "horizon_extension": horizon_extension,
-            "style": self.config.graphics.style,
+            "style": self.config.dao.graphics.style,
             "show": {
-                "battery_balance": str(self.config.graphics.battery_balance).lower()
+                "battery_balance": str(self.config.dao.graphics.battery_balance).lower()
                 == "true",
                 "prices_consumption": graph_option(
                     "prices consumption", "prices delivery", "prices_consumption"
@@ -5044,7 +4822,7 @@ class DaCalc(DaBase):
         # Only the data is saved; the png is drawn from it the first time it
         # is opened in the web UI (see da_calc_graph), unless asked for now.
         da_calc_graph.write_calc_graph(
-            graph_data, "../data/images", draw=bool(self.config.graphics.generate_png)
+            graph_data, "../data/images", draw=bool(self.config.dao.graphics.generate_png)
         )
         self.notify("DAO calc afgerond", self.notification_berekening)
         ha_sensors = self.config.report.ha_sensors if self.config.report else None
@@ -5227,7 +5005,7 @@ def main():
 
     exit_code = 1
     try:
-        da_calc = DaCalc("../data/options.json")
+        da_calc = DaCalc("../data/options.yaml")
         if da_calc.config is not None:
             da_calc.debug = "--debug" in args or cmd == "calc_debug"
             exit_code = da_calc.run_task_function(task)

@@ -514,7 +514,7 @@ class CheckDB:
 
 
 def main():
-    checkdb = CheckDB("../data/options.json")
+    checkdb = CheckDB("../data/options.yaml")
     checkdb.update_db_da()
 
 
