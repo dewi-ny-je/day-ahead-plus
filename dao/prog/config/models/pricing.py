@@ -395,6 +395,18 @@ def migrate_legacy_tariffs(data: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
+def _is_unset_production_bonus(value: Any) -> bool:
+    """Whether a production bonus has no percentages and only default settings."""
+    if not isinstance(value, dict) or value.get("percentage"):
+        return False
+    fields = ProductionBonusConfig.model_fields
+    return all(
+        key == "percentage"
+        or (key in fields and fields[key].default == item)
+        for key, item in value.items()
+    )
+
+
 class PricingConfig(BaseModel):
     """Day-ahead pricing and tariff configuration."""
 
@@ -483,7 +495,13 @@ class PricingConfig(BaseModel):
     @classmethod
     def migrate_legacy_tariffs_before_validation(cls, data: Any) -> Any:
         if isinstance(data, dict):
-            return migrate_legacy_tariffs(data)
+            data = migrate_legacy_tariffs(data)
+            # The configuration form submits an unset production bonus as a
+            # bonus without percentages and with default settings; that
+            # means no bonus.
+            for key in ("production_bonus", "production bonus"):
+                if _is_unset_production_bonus(data.get(key)):
+                    data = {**data, key: None}
         return data
 
     @property
