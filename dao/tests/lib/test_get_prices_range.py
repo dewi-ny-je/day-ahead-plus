@@ -36,7 +36,7 @@ def _fixed_now(value: datetime.datetime):
 )
 def test_end_follows_the_scheduled_hour(monkeypatch, caplog, now, start, end):
     monkeypatch.setattr(da_prices.datetime, "datetime", _fixed_now(now))
-    prices = da_prices.DaPrices(SimpleNamespace(interval="1hour"), _Db())
+    prices = da_prices.DaPrices(SimpleNamespace(config_version=3, optimize=SimpleNamespace(interval="1hour")), _Db())
     with caplog.at_level(logging.DEBUG):
         prices.get_prices("none")
     line = next(r.getMessage() for r in caplog.records if "tarieven ophalen" in r.getMessage())
@@ -63,7 +63,7 @@ def test_start_date_only_fetches_up_to_the_default_end(
     monkeypatch, caplog, now, start_arg, end
 ):
     monkeypatch.setattr(da_prices.datetime, "datetime", _fixed_now(now))
-    prices = da_prices.DaPrices(SimpleNamespace(interval="1hour"), _Db())
+    prices = da_prices.DaPrices(SimpleNamespace(config_version=3, optimize=SimpleNamespace(interval="1hour")), _Db())
     start_dt = datetime.datetime.strptime(start_arg, "%Y-%m-%d")
     with caplog.at_level(logging.DEBUG):
         prices.get_prices("none", start_dt)
@@ -87,7 +87,7 @@ def test_nordpool_fetches_each_local_day_and_saves_it(monkeypatch):
         _fixed_now(datetime.datetime(2026, 10, 26, 13, 0, 0)),
     )
     db = _SavingDb()
-    prices = da_prices.DaPrices(SimpleNamespace(interval="1hour"), db)
+    prices = da_prices.DaPrices(SimpleNamespace(config_version=3, optimize=SimpleNamespace(interval="1hour")), db)
     fetched = []
 
     def fake_fetch(resolution, date):
@@ -115,7 +115,7 @@ def test_nordpool_stops_at_the_first_missing_day(monkeypatch):
         _fixed_now(datetime.datetime(2026, 11, 28, 13, 0, 0)),
     )
     db = _SavingDb()
-    prices = da_prices.DaPrices(SimpleNamespace(interval="1hour"), db)
+    prices = da_prices.DaPrices(SimpleNamespace(config_version=3, optimize=SimpleNamespace(interval="1hour")), db)
     fetched = []
 
     def fake_fetch(resolution, date):

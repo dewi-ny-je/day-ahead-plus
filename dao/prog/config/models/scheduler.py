@@ -24,7 +24,6 @@ class ScheduleEntry(BaseModel):
         description="Time pattern in HHMM format",
         json_schema_extra={
             "x-help": "Time pattern: specific time like '0435' or wildcard like 'xx00' (every hour at :00)",
-            "x-validation-hint": "Format: HHMM (24-hour, e.g., '0435', 'xx15')",
         },
     )
     action: SchedulerAction = Field(
@@ -66,7 +65,6 @@ class SchedulerConfig(BaseModel):
         description="Enable or disable the scheduler",
         json_schema_extra={
             "x-help": "When enabled, scheduled tasks will run automatically at configured times. Disable to prevent all scheduled tasks from running.",
-            "x-ui-section": "Scheduler",
             "x-order": 1,
         },
     )
@@ -74,26 +72,24 @@ class SchedulerConfig(BaseModel):
         default = 10,
         ge=0,
         le=60,
-        description="Number of seconds the task is started before schedule-time (due to time in task start overhead)",
+        description="Number of seconds the task is started before schedule-time to compensate for task run time",
         json_schema_extra={
-            "x-help": "Number of seconds the task is scheduled before schedule-time (due to time in task start overhead)",
             "x-unit": "s",
-            "x-ui-section": "Scheduler",
-            "x-validation-hint": "Must be >= 0 and <=60, typically 10 seconds",
+            "x-validation-hint": "Must be >= 0 and <=60",
         },
     )
     schedule: list[ScheduleEntry] = Field(
         default_factory=list,
         description="Scheduled task entries",
         json_schema_extra={
+            "x-ui-widget": "schedule-table",
             "x-help": "Define when tasks should run. Add entries with time patterns (e.g., '0435', 'xx00') and actions.",
-            "x-ui-section": "Scheduler",
             "x-order": 2,
         },
     )
     model_config = ConfigDict(
         json_schema_extra={
-            "x-ui-group": "DAO",
+            "x-ui-group": "Scheduler",
             "x-order": 18,
             "x-icon": "clock-outline",
             "x-help": """# Scheduler Configuration
@@ -122,7 +118,7 @@ Define when automatic tasks run using time patterns.
 - **push_ha_sensors**: Write the report data of today and tomorrow to the HA entities in report: ha_sensors (also done after every calc_optimum)
 
 ### Maintenance
-- **clean_data**: Clean up old data (runs save_days retention)
+- **clean_data**: Clean up files older than `dao.keep_history_days`
 
 ## Example Configuration
 
@@ -154,6 +150,5 @@ Define when automatic tasks run using time patterns.
 - Clean data during low activity (night)
 - Avoid overlapping long-running tasks
 """,
-            "x-docs-url": "https://github.com/corneel27/day-ahead/wiki/Scheduler",
         }
     )

@@ -530,7 +530,7 @@ def make_report(tmp_path, with_sum=True):
     report = Report.__new__(Report)
     report.db_ha = db_ha
     report.db_da = make_db_da(tmp_path)
-    report.config = SimpleNamespace(baseload_calc_periode=7)
+    report.config = SimpleNamespace(baseload=SimpleNamespace(calc_period_days=7))
     report.grid_consumption_sensors = ["sensor.grid"]
     for name in (
         "grid_production",
