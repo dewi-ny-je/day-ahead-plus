@@ -1,9 +1,9 @@
 """The baseload of a partial first interval is counted once in the energy balance.
 
-b_l holds the baseload of whole intervals; every use scales it by
-interval_fraction. In a scenario without battery, solar or flexible loads the
-grid consumption of the first interval therefore equals the baseload times the
-remaining fraction of that interval, not that value scaled a second time.
+calc_optimum() scales the first baseload value by the remaining fraction of
+the first interval. The balance constraint must use that value as is, so in
+a scenario without battery, solar or flexible loads the grid consumption of
+the first interval equals the scaled baseload.
 """
 
 from __future__ import annotations
@@ -39,7 +39,6 @@ def _solver_ready() -> bool:
 def test_first_interval_baseload_counted_once(monkeypatch):
     import da_debug
 
-    import dao.prog.da_debug  # noqa: F401  (puts dao/prog on sys.path)
     from dao.prog import day_ahead, scenarios
     from dao.prog.scenarios import runner
 
@@ -67,7 +66,6 @@ def test_first_interval_baseload_counted_once(monkeypatch):
 
     assert captured, "calc_optimum did not reach the solver"
     assert captured["interval_fraction"][0] == pytest.approx(0.5)
-    # s1-flat has the same baseload in every interval
-    assert captured["b_l"][0] == pytest.approx(captured["b_l"][1])
+    assert captured["b_l"][0] == pytest.approx(captured["b_l"][1] * 0.5)
     first_net = captured["c_l"][0].x - captured["c_t"][0].x
-    assert first_net == pytest.approx(captured["b_l"][1] * 0.5, abs=1e-6)
+    assert first_net == pytest.approx(captured["b_l"][0], abs=1e-6)

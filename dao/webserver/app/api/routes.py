@@ -49,7 +49,7 @@ def api_report(fld: str, periode: str):
     # bij een fout een json-antwoord met de oorzaak in plaats van een html-pagina,
     # zodat de rest-sensoren in Home Assistant een bruikbare melding geven
     try:
-        report = Report(app_datapath + "/options.json")
+        report = Report(app_datapath + "/options.yaml")
         result = report.get_api_data(fld, periode, cumulate=cumulate)
     except (RequestException, OperationalError, HassClientError):
         current_app.logger.exception(f"API report {fld}/{periode}: geen verbinding")

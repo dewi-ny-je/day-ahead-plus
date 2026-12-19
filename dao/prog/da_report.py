@@ -76,7 +76,7 @@ class Report(DaBase):
     _bonus_usage_cache: dict = {}
 
     def __init__(
-            self, file_name: str = "../data/options.json", _now: datetime.datetime = None
+            self, file_name: str = "../data/options.yaml", _now: datetime.datetime = None
     ):
         super().__init__(file_name=file_name)
         if self.config is None:
@@ -636,7 +636,7 @@ class Report(DaBase):
             },
         }
 
-        _graphics_style = self.config.graphics.style
+        _graphics_style = self.config.dao.graphics.style
         self.balance_graph_options = {
             "title": "Energiebalans",
             "style": _graphics_style,
@@ -1141,7 +1141,8 @@ class Report(DaBase):
             elif dim == "MWh":
                 df_raw[col_name] = df_raw[col_name] * 1000
         # Print the raw DataFrame
-
+        # Sort to prevent excessive memory usage
+        df_raw = df_raw.sort_index()
         # fill 0 for missing records
         if (agg == "uur") and (sensor_type == "quantity"):
             columns = list(df_raw.columns.values)
@@ -3110,7 +3111,7 @@ class Report(DaBase):
         :param wd : weekdag 0= maandag, 6 = zondag
         :return: de berekende basislast voor die dag
         """
-        calc_periode = self.config.baseload_calc_periode
+        calc_periode = self.config.baseload.calc_period_days
         calc_start = datetime.datetime.combine(
             (datetime.datetime.now() - datetime.timedelta(days=calc_periode)).date(),
             datetime.time(),
@@ -4094,7 +4095,7 @@ class Report(DaBase):
         if _options:
             options = _options
         else:
-            _gs = self.config.graphics.style
+            _gs = self.config.dao.graphics.style
             options = {
                 "title": "Verbruik en kosten",
                 "style": _gs,

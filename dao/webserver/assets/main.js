@@ -1,6 +1,11 @@
 // Bootstrap
 import * as bootstrap from 'bootstrap'
 
+// Form editors close only after their draft has been applied successfully.
+document.addEventListener('config:close-dialog', event => {
+    bootstrap.Dialog.getOrCreateInstance(event.target).hide()
+})
+
 // HTMX
 import htmx from 'htmx.org'
 
@@ -15,10 +20,12 @@ window.chartReady = (document.getElementById('data-chart') || document.getElemen
     ? import('./charts.js')
     : Promise.resolve()
 
-if (document.querySelector('code-input')) {
+if (document.querySelector('[data-code-editor]')) {
     import('./code-editor.js')
 }
-
+if (document.getElementById('config-form')) {
+    import('./config-ui.js')
+}
 
 function fillCurrentTimezoneFields(root = document) {
     const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;

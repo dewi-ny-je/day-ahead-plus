@@ -119,6 +119,14 @@ class TestProductionBonusConfig:
         )
         assert pricing.production_bonus.percentage == {"2025-01-01": 10}
 
+        # The configuration form submits an unset bonus with its defaults.
+        unset = {"percentage": {}, "window": "sun", "sun_location": "home",
+                 "include_supplier_cost": True, "only_positive_price": True,
+                 "annual_cap": None}
+        assert PricingConfig(**base, production_bonus=unset).production_bonus is None
+        with pytest.raises(ValidationError):
+            PricingConfig(**base, production_bonus={**unset, "window": "fixed"})
+
 
 class TestPercentage:
     def test_before_first_date(self):

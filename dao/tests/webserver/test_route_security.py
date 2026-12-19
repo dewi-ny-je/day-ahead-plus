@@ -1,8 +1,6 @@
 """Exercise the reported route vulnerabilities through Flask requests."""
 import importlib
-import json
 import logging
-from copy import deepcopy
 from subprocess import PIPE
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -14,39 +12,12 @@ from sqlalchemy.exc import OperationalError
 
 from dao.prog import da_task_queue
 
-# V1 reads configuration and opens a log at import time. Keep those startup
-# effects isolated from the route tests and the user's actual data.
-with patch("dao.prog.config.loader.ConfigurationLoader.load_and_validate", return_value=None), \
+with patch("dao.prog.config.loader.load_v3_configuration", return_value=None), \
         patch("logging.handlers.TimedRotatingFileHandler", return_value=logging.NullHandler()):
     from dao.webserver.app import app
 
 api_routes = importlib.import_module("dao.webserver.app.api.routes")
 v2_routes = importlib.import_module("dao.webserver.app.v2.routes")
-v1_routes = importlib.import_module("dao.webserver.app.v1.routes")
-
-
-@pytest.mark.parametrize("solar_present", [False, True])
-def test_solar_menu_can_be_removed_repeatedly_and_restored(monkeypatch, solar_present):
-    keys = ("home", "run", "reports", "savings", "solar", "settings")
-    menu = {key: {"name": key} for key in keys if solar_present or key != "solar"}
-    other_items = {key: value for key, value in menu.items() if key != "solar"}
-    monkeypatch.setattr(v1_routes, "web_menu", menu)
-    monkeypatch.setattr(v1_routes, "solar_web_menu", deepcopy(v1_routes.solar_web_menu))
-    solar = SimpleNamespace(name="roof", ml_prediction=False)
-    config = SimpleNamespace(solar=[], battery=[])
-    monkeypatch.setattr(v1_routes, "config", config)
-
-    for _ in range(2):
-        assert v1_routes.generate_solar_items() == {}
-        assert v1_routes.web_menu == other_items
-
-    config.solar = [solar]
-    for _ in range(2):
-        assert v1_routes.generate_solar_items() == {"roof": solar}
-        assert config.solar == [solar]
-        assert tuple(v1_routes.web_menu) == keys
-        assert {key: value for key, value in v1_routes.web_menu.items() if key != "solar"} == other_items
-
 
 def test_solar_items_keep_installations_with_the_same_name(monkeypatch):
     first = SimpleNamespace(name="roof")
@@ -56,9 +27,6 @@ def test_solar_items_keep_installations_with_the_same_name(monkeypatch):
         solar=[first, second], battery=[SimpleNamespace(solar=[on_battery])]
     )
     expected = {"roof": first, "roof (2)": second, "default": on_battery}
-    monkeypatch.setattr(v1_routes, "config", config)
-    assert v1_routes.generate_solar_items() == expected
-
     loader = Mock()
     loader.return_value.load_and_validate.return_value = config
     monkeypatch.setattr(v2_routes, "ConfigurationLoader", loader)
@@ -68,6 +36,32 @@ def test_solar_items_keep_installations_with_the_same_name(monkeypatch):
 @pytest.fixture
 def client():
     return app.test_client()
+
+
+@pytest.mark.parametrize("preview", [False, True])
+def test_static_data_serves_only_public_files(client, monkeypatch, tmp_path, preview):
+    static_dir = tmp_path / "static"
+    monkeypatch.setattr(app, "static_folder", str(static_dir))
+    data_dir = tmp_path / "private-data"
+    data_dir.mkdir()
+    if preview:
+        monkeypatch.setenv("DAO_WEB_DATA_DIR", str(data_dir))
+    else:
+        monkeypatch.delenv("DAO_WEB_DATA_DIR", raising=False)
+        static_dir.mkdir()
+        (static_dir / "data").symlink_to(data_dir, target_is_directory=True)
+
+    secrets = data_dir / "secrets.yaml"
+    secrets.write_text("private", encoding="utf-8")
+    (data_dir / "images").mkdir()
+    (data_dir / "images" / "plot.png").write_bytes(b"public image")
+    (data_dir / "images" / "private.png").symlink_to(secrets)
+
+    assert client.get("/static/data/secrets.yaml").status_code == 404
+    assert client.get("/static/data/images/private.png").status_code == 404
+    response = client.get("/static/data/images/plot.png")
+    assert response.status_code == 200
+    assert response.data == b"public image"
 
 
 @pytest.mark.parametrize("path,subject", [("reports", "co2"), ("savings", "save_co2")])
@@ -220,13 +214,6 @@ def test_bad_data_dates_are_client_errors(client, query):
     ("GET", "/v2/tasks", {}),
     ("GET", "/api/run/clean_data", {}),
     ("POST", "/api/run/clean_data", {}),
-    ("POST", "/v1/run", {"current_bewerking": "clean_data"}),
-    ("GET", "/v1/run", {"current_bewerking": "clean_data"}),
-    ("POST", "/v1/", {"current_menu": "run", "current_bewerking": "clean_data"}),
-    ("POST", "/v1/", {"current_menu": "run"}),
-    ("POST", "/v1/", {"menu_run": "Run"}),
-    ("GET", "/v1/status", {}),
-    ("GET", "/v1/log", {}),
 ])
 def test_preview_blocks_live_tasks_and_shared_state(client, monkeypatch, method, path, data):
     monkeypatch.setitem(app.config, "DAO_WEB_PREVIEW", True)
@@ -347,24 +334,6 @@ def test_task_state_lists_the_queue_and_cancels_per_job(client, monkeypatch, tmp
 
     client.get("/v2/task-cancel?job=calc1")
     assert da_task_queue.final_state("calc1") == "cancelled"
-
-
-@pytest.mark.parametrize("state,status,msg", [
-    ("queued", "running", "staat in de wachtrij (plaats 1)"),
-    ("joined", "running", "wacht op dezelfde opdracht"),
-    ("superseded", "superseded", "vervangen door een nieuwere aanvraag"),
-])
-def test_v1_status_reports_the_queue_state(client, monkeypatch, tmp_path, state, status, msg):
-    monkeypatch.setenv(da_task_queue.ENV_QUEUE_DIR, str(tmp_path))
-    job = {"id": "v1job", "key": "calc", "task": "calc_optimum", "pid": 1, "source": "gui-v1",
-           "state": state, "seq": 1, "finished": 1.0 if state == "superseded" else None}
-    monkeypatch.setattr(da_task_queue, "_alive", lambda entry: True)
-    (tmp_path / "task_queue.json").write_text(json.dumps({"jobs": [job]}))
-
-    response = client.get("/v1/status").json
-
-    assert response["status"] == status
-    assert msg in response["msg"]
 
 
 def test_joined_request_shows_the_log_of_the_run_it_waits_for(client, monkeypatch, tmp_path):
