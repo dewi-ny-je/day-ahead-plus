@@ -114,7 +114,7 @@ test('section and list headers show their own help above the settings', async ({
   await expect(title).toHaveCSS('font-size', '16px')
   await expect(subheading).toHaveCSS('font-size', '15px')
   await expect(pricingHelp.locator('ol strong').first()).toHaveText('Market price')
-  await expect(pricingHelp.locator('pre > code')).toContainText('tariffs:')
+  await expect(pricingHelp.locator('pre > code').first()).toContainText('tariffs:')
   await expect(page.locator('dialog[open]')).toHaveCount(0)
   await pricingToggle.click()
   await expect(pricingHelp).toBeHidden()
@@ -471,23 +471,18 @@ test('weather dropdowns offer a single way to clear an override', async ({ page 
   await page.getByRole('button', { name: 'Open all', exact: true }).click()
   const history = field(page, ['meteo', 'history_source']).locator('select')
   const model = field(page, ['meteo', 'model']).locator('select')
-  const choices = [
-    { select: history, defaultValue: 'knmi', override: 'openmeteo' },
-    { select: model, defaultValue: 'harmonie', override: 'gfs' },
-  ]
-  for (const { select, override } of choices) {
-    await expect(select.getByRole('option', { name: '[Not set]', exact: true })).toHaveCount(0)
-    await select.selectOption(override)
-  }
+  await expect(history.getByRole('option', { name: '[Not set]', exact: true })).toHaveCount(0)
+  await expect(model.locator('option:checked')).toHaveText('[Not set]')
+  await history.selectOption('openmeteo')
+  await model.selectOption('gfs')
   await saveAndReload(page)
-  for (const { select, defaultValue, override } of choices) {
-    await expect(select).toHaveValue(override)
-    await select.selectOption({ label: `[Not set, defaults to:] ${defaultValue}` })
-  }
+  await expect(history).toHaveValue('openmeteo')
+  await expect(model).toHaveValue('gfs')
+  await history.selectOption({ label: '[Not set, defaults to:] knmi' })
+  await model.selectOption({ label: '[Not set]' })
   await saveAndReload(page)
-  for (const { select, defaultValue } of choices) {
-    await expect(select.locator('option:checked')).toHaveText(`[Not set, defaults to:] ${defaultValue}`)
-  }
+  await expect(history.locator('option:checked')).toHaveText('[Not set, defaults to:] knmi')
+  await expect(model.locator('option:checked')).toHaveText('[Not set]')
 })
 
 test('EV charge scheduler is editable in a table', async ({ page }) => {
