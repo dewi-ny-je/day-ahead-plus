@@ -1,4 +1,4 @@
-# Developer Guide for Day Ahead Optimizer
+# Contributing to Day Ahead Optimizer
 
 This guide will help developers set up their development environment, test changes locally, and contribute to the project.
 
@@ -161,7 +161,7 @@ For manual Ruff-only installation, use the [Ruff setup instructions](#set-up-aut
 Do not mix those environments in one development session. Keep the legacy route for existing workflows until it can be migrated separately.
 
 Use `--migrate` to create or upgrade the Day Ahead database (runs `dao/prog/check_db.py`).
-This is required the first time you start with an empty `database da`:
+This is required the first time you start with an empty `dao` -> `db` database:
 
 ```bash
 ./dao/run/run_dev.sh --setup --migrate
@@ -173,8 +173,8 @@ Note that the script:
   above) and reuses it on every later run. It is checked before use and recreated when
   it is broken; the directory is git ignored and machine specific, see
   [`python: command not found`](#python-command-not-found).
-- copies `options_example.json` to `options.json` and `secrets_vb.json` to
-  `secrets.json` when those files do not exist yet. **The copied defaults do not
+- copies `options_example.yaml` to `options.yaml` and `secrets_vb.yaml` to
+  `secrets.yaml` when those files do not exist yet. **The copied defaults do not
   work outside the add-on**: you still have to edit them, see
   [Set Up Configuration Files](#set-up-configuration-files).
 - starts the Vite dev server and exports `VITE_DEV=1`, so the frontend assets are
@@ -194,58 +194,55 @@ The application requires configuration files in the `dao/data/` directory. Once 
 
 1. Copy the example configuration files:
    ```bash
-   cp dao/data/options_example.json dao/data/options.json
-   cp dao/data/secrets_vb.json dao/data/secrets.json
+   cp dao/data/options_example.yaml dao/data/options.yaml
+   cp dao/data/secrets_vb.yaml dao/data/secrets.yaml
    ```
 
-2. Edit `dao/data/secrets.json`. Any string in `options.json` written as
+2. Edit `dao/data/secrets.yaml`. Any string in `options.yaml` written as
    `!secret <name>` is looked up here, for example the HA token and database
    passwords.
 
-3. Edit the `homeassistant` section of `dao/data/options.json`. The defaults
+3. Edit the `homeassistant` section of `dao/data/options.yaml`. The defaults
    (`supervisor` as host, token from `SUPERVISOR_TOKEN`) only work inside the
    add-on container:
 
-   ```json
-   "homeassistant": {
-     "host": "192.168.1.10",
-     "ip port": 8123,
-     "protocol api": "http",
-     "token": "!secret ha_api_token"
-   }
+   ```yaml
+   homeassistant:
+     address: http://192.168.1.10:8123
+     token: '!secret ha_api_token'
    ```
 
-4. Edit the `database ha` section so it points to the recorder database of your
+4. Edit `homeassistant` -> `db` so it points to the recorder database of your
    Home Assistant instance.
 
-   **SQLite** - the default `"db_path": "/homeassistant"` refers to the directory
+   **SQLite** - the default `db_path: /homeassistant` refers to the directory
    the add-on mounts (`homeassistant_config` in `dao/config.yaml`). That directory
    does not exist on a development machine, so set the real path:
 
-   ```json
-   "database ha": {
-     "engine": "sqlite",
-     "database": "home-assistant_v2.db",
-     "db_path": "/absolute/path/to/homeassistant/config"
-   }
+   ```yaml
+   homeassistant:
+     db:
+       engine: sqlite
+       database: home-assistant_v2.db
+       db_path: /absolute/path/to/homeassistant/config
    ```
 
    **MariaDB/MySQL or PostgreSQL** - the default server name `core-mariadb` only
    resolves inside the Home Assistant network. Use the address of the machine
    running the database and make sure the port is reachable:
 
-   ```json
-   "database ha": {
-     "engine": "mysql",
-     "server": "192.168.1.10",
-     "port": 3306,
-     "database": "homeassistant",
-     "username": "homeassistant",
-     "password": "!secret db_ha_password"
-   }
+   ```yaml
+   homeassistant:
+     db:
+       engine: mysql
+       server: 192.168.1.10
+       port: 3306
+       database: homeassistant
+       username: homeassistant
+       password: '!secret db_ha_password'
    ```
 
-5. Edit the `database da` section for the Day Ahead database itself. The default
+5. Edit `dao` -> `db` for the Day Ahead database itself. The default
    is a SQLite file in `dao/data`.
 
 Points to be aware of:
@@ -257,12 +254,12 @@ Points to be aware of:
   database in WAL mode, so the process also needs write access to the `-wal` and
   `-shm` files and to the directory containing them. For development a copy of
   `home-assistant_v2.db` is often more convenient (and safer) than the live file.
-- **Restart the server after editing `options.json`.** The configuration is loaded
-  once per process; `--debug` reloads on Python changes only, not on JSON changes.
+- **Restart the server after editing `options.yaml`.** The configuration is loaded
+  once per process; `--debug` reloads on Python changes only, not on YAML changes.
 
 ### Create the Day Ahead Database
 
-The `database da` tables are created by a separate step. From the project root,
+The `dao` -> `db` tables are created by a separate step. From the project root,
 with the `.venv` environment active:
 
 ```bash
@@ -583,7 +580,7 @@ package is missing; see [Install and configure on Linux/WSL](#install-and-config
 
 ### `RuntimeError: No database connection for Home Assistant`
 
-The `database ha` section of `options.json` does not point to a reachable database.
+The `homeassistant` -> `db` section of `options.yaml` does not point to a reachable database.
 The line logged just before the exception shows the path or server that was tried.
 Common causes:
 
@@ -595,11 +592,11 @@ Common causes:
 - The database file exists but the process cannot write the WAL sidecar files.
 
 See [Set Up Configuration Files](#set-up-configuration-files). Restart the server
-after changing `options.json`.
+after changing `options.yaml`.
 
 ### `RuntimeError: No database connection for Day Ahead`
 
-Same cause for the `database da` section, or the database has not been created yet;
+Same cause for the `dao` -> `db` section, or the database has not been created yet;
 see [Create the Day Ahead Database](#create-the-day-ahead-database).
 
 ### `RuntimeError: Vite manifest not found`

@@ -20,7 +20,7 @@ inside the solver; its exit status is then the signal's. Its final state
 (superseded, cancelled, timeout) is in its queue entry. Exit codes 3 and 4
 belong to requests that end before their run starts.
 
-The queue is a JSON file next to ``options.json``, read and written under an
+The queue is a JSON file next to ``options.yaml``, read and written under an
 exclusive ``flock``. Every entry stores the PID of its process, and an
 entry whose process has gone is settled the next time anyone opens the
 queue, so a crash or a container restart cannot block it.
