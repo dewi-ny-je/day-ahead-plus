@@ -2903,7 +2903,10 @@ class DaCalc(DaBase):
                     # Minimale draaitijd na iedere start
                     if sum(hour_fraction[:u]) < run_hours_at_start:
                         elapsed = run_hours + sum(hour_fraction[:u])
-                        model += hp_on[u] == 1
+                        if boiler_heated_by_heatpump:
+                            model += hp_on[u] + boiler_heat[u] == 1
+                        else:
+                            model += hp_on[u] == 1
                     else:
                         elapsed = 0
                     for j in range(u, U):
@@ -4310,13 +4313,8 @@ class DaCalc(DaBase):
             ].entity_set_operating_mode_off
             bat_name = self.battery_options[b].name
             stop_inverter_id = self.battery_options[b].entity_stop_inverter
-            # charging or discharging without a stage power above 0 sets no
-            # state in the branches below; it then follows the planned power
-            new_state = (
-                battery_state_off_value
-                if abs(netto_vermogen_bat) <= 20
-                else battery_state_on_value
-            )
+            # set start value of new_state
+            new_state = battery_state_off_value if abs(netto_vermogen_bat) <= 20 else battery_state_on_value
             if abs(netto_vermogen_bat) <= 20:
                 netto_vermogen_bat = 0
                 new_state = battery_state_off_value
