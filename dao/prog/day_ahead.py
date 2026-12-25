@@ -2848,7 +2848,11 @@ class DaCalc(DaBase):
             # als er dringende warmtevraag is eerste uur wel verbruik
             elif self.hp_heat_demand == "max":
                 for u in range(1 if self.interval == "1hour" else 4):
-                    model += hp_on[u] == 1
+                    # een boiler die door de wp wordt verwarmd mag in dit uur voorgaan
+                    if boiler_heated_by_heatpump:
+                        model += hp_on[u] + boiler_heat[u] == 1
+                    else:
+                        model += hp_on[u] == 1
 
             # is de wp al aan het draaien
             run_hours = (
