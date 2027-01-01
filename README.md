@@ -59,6 +59,7 @@ In addition, it provides the extras listed below.
 | 15-minute prognose times | In 15-minute mode every quarter of the weather prognosis gets its unix time in seconds; with pandas 3 the time was 1000 times too small, so the solar calculation from irradiation used a wrong sun position. |
 | Boiler hours for the heat pump | When the boiler heated by the heat pump needs more hours than the horizon holds (a very cold tank with a slow heating rate), the heat pump gets 0 hours instead of a negative number. |
 | Urgent heat demand with a cold boiler | When `entity_hp_heat_demand` asks for heat now and the boiler heated by the heat pump also has to heat in the first hour, boiler heating counts as running time of the heat pump, so the boiler can go first instead of the optimisation finding no solution. |
+| Battery table without pandas warnings | The energy table per battery is built in one step with fixed column types, so a calculation no longer prints three pandas deprecation warnings and does not fail with a pandas version that turns them into errors. |
 | Smaller fixes | Empty-state page of the v2 chart view, `/v2/view-file` shows the log instead of an empty page, `.DS_Store` ignored. |
 
 
